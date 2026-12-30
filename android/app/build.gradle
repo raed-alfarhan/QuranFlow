@@ -1,0 +1,92 @@
+apply plugin: 'com.android.application'
+
+// Optional on-device phoneme engine (Quran Lab TajweedFormer, NPL-1.3). Off by default; enable with
+//   ./gradlew assembleRelease -Psanad.tajweedformer=true -Psanad.tajweedformerKey=qlk_v1_...
+// The app always has its built-in word-level engine; this adds letter-and-vowel checking.
+def tajweedFormer = (findProperty('sanad.tajweedformer') ?: 'false').toString().toBoolean()
+def tajweedFormerVersion = '4.1.2'
+
+// One version number for the whole app: package.json. versionCode follows it (1.2.3 → 10203), so a
+// higher version always installs over a lower one.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def (vMajor, vMinor, vPatch) = appVersion.tokenize('.').collect { it.replaceAll(/[^0-9].*/, '').toInteger() }
+def appVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "app.sanad.quran"
+    compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
+    sourceSets {
+        main {
+            if (tajweedFormer) java.srcDirs += 'src/tajweedformer/java'
+        }
+    }
+    defaultConfig {
+        buildConfigField "String", "TAJWEEDFORMER_KEY", "\"${findProperty('sanad.tajweedformerKey') ?: ''}\""
+        buildConfigField "String", "TAJWEEDFORMER_VERSION", "\"${tajweedFormerVersion}\""
+        applicationId "app.sanad.quran"
+        minSdkVersion rootProject.ext.minSdkVersion
+        versionCode appVersionCode
+        versionName appVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+// The finished APK under the app's name and version: build/outputs/Quran-and-Sunnah/<debug|release>/
+// Quran-and-Sunnah-v1.0.0.apk. AGP 9 no longer lets a build rename its own output, so a copy follows every
+// assemble. The launcher shows «قرآن وسنّة»; the file name stays in Latin letters, which every tool accepts.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def named = tasks.register("named${variant.name.capitalize()}Apk", Copy) {
+            from(variant.artifacts.get(com.android.build.api.artifact.SingleArtifact.APK.INSTANCE)) { include '*.apk' }
+            into layout.buildDirectory.dir("outputs/Quran-and-Sunnah/${variant.name}")
+            rename { "Quran-and-Sunnah-v${appVersion}.apk" }
+        }
+        tasks.matching { it.name == "assemble${variant.name.capitalize()}" }.configureEach { finalizedBy named }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    // the recitation check's speech model, run natively on several cores (app.sanad.quran.asr)
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.32.0"
+    if (tajweedFormer) implementation "ai.quranlab:tajweedformer:${tajweedFormerVersion}"
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

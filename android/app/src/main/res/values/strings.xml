@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Quran &amp; Sunnah</string>
+    <string name="title_activity_main">Quran &amp; Sunnah</string>
+    <string name="package_name">app.sanad.quran</string>
+    <string name="custom_url_scheme">app.sanad.quran</string>
+</resources>
